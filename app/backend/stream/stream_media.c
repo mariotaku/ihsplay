@@ -51,6 +51,7 @@ struct stream_media_session_t {
     SS4S_VideoCapabilities video_cap;
 
     SS4S_VideoInfo video_info;
+    SS4S_AudioCodec audio_codec;
     OpusMSDecoder *opus_decoder;
     size_t pcm_unit_size;
     int16_t *pcm_buffer;
@@ -59,6 +60,8 @@ struct stream_media_session_t {
     int viewport_width, viewport_height;
     int overlay_height;
 };
+
+static void audio_free_decoder(stream_media_session_t *media_session);
 
 static int audio_start(IHS_Session *session, const IHS_StreamAudioConfig *config, void *context);
 
@@ -100,6 +103,9 @@ stream_media_session_t *stream_media_create(stream_manager_t *manager) {
 
 void stream_media_destroy(stream_media_session_t *media_session) {
     SS4S_PlayerClose(media_session->player);
+    /* audio_stop may not have run on abnormal disconnect — release lingering
+     * decoder state so it does not leak across sessions. */
+    audio_free_decoder(media_session);
     SDL_DestroyMutex(media_session->lock);
     free(media_session);
 }
@@ -155,26 +161,68 @@ const IHS_StreamVideoCallbacks *stream_media_video_callbacks() {
     return &video_callbacks;
 }
 
+static void audio_free_decoder(stream_media_session_t *media_session) {
+    if (media_session->opus_decoder != NULL) {
+        opus_multistream_decoder_destroy(media_session->opus_decoder);
+        media_session->opus_decoder = NULL;
+    }
+    if (media_session->pcm_buffer != NULL) {
+        free(media_session->pcm_buffer);
+        media_session->pcm_buffer = NULL;
+    }
+    media_session->pcm_unit_size = 0;
+    media_session->pcm_buffer_size = 0;
+}
+
 static int audio_start(IHS_Session *session, const IHS_StreamAudioConfig *config, void *context) {
     (void) session;
     commons_log_info("Media", "Audio start. codec=%u, channels=%u, sampleRate=%u", config->codec,
                      config->channels, config->frequency);
-    if (config->codec != IHS_StreamAudioCodecOpus) {
-        return -1;
-    }
     stream_media_session_t *media_session = (stream_media_session_t *) context;
     SDL_LockMutex(media_session->lock);
-    int rc;
-    unsigned char mapping[2] = {0, 1};
-    const int samples_per_frame = 240;
-    media_session->pcm_buffer_size = samples_per_frame * 64;
-    media_session->pcm_unit_size = config->channels * sizeof(int16_t);
+    /* If audio_start is invoked again without a prior audio_stop (e.g., the
+     * host renegotiates mid-session), drop the previous decoder state first. */
+    audio_free_decoder(media_session);
+    SS4S_AudioCodec codec;
+    int samples_per_frame;
+    switch (config->codec) {
+        case IHS_StreamAudioCodecAAC: {
+            codec = SS4S_AUDIO_AAC;
+            samples_per_frame = 1024;
+            break;
+        }
+        case IHS_StreamAudioCodecOpus: {
+            codec = SS4S_AUDIO_PCM_S16LE;
+            int rc;
+            unsigned char mapping[2] = {0, 1};
+            samples_per_frame = 240;
+            media_session->pcm_buffer_size = samples_per_frame * 64;
+            media_session->pcm_unit_size = config->channels * sizeof(int16_t);
+            media_session->opus_decoder = opus_multistream_decoder_create(
+                    (opus_int32) config->frequency, (int) config->channels, 1, 1, mapping, &rc);
+            if (media_session->opus_decoder == NULL) {
+                commons_log_error("Media", "opus_multistream_decoder_create failed: %d", rc);
+                SDL_UnlockMutex(media_session->lock);
+                return -1;
+            }
+            media_session->pcm_buffer = calloc(media_session->pcm_unit_size, media_session->pcm_buffer_size);
+            if (media_session->pcm_buffer == NULL) {
+                audio_free_decoder(media_session);
+                SDL_UnlockMutex(media_session->lock);
+                return -1;
+            }
+            break;
+        }
+        default: {
+            commons_log_error("Media", "Unsupported audio codec %u", config->codec);
+            SDL_UnlockMutex(media_session->lock);
+            return -1;
+        }
 
-    media_session->opus_decoder = opus_multistream_decoder_create(config->frequency, config->channels,
-                                                                  1, 1, mapping, &rc);
-    media_session->pcm_buffer = calloc(media_session->pcm_unit_size, media_session->pcm_buffer_size);
+    }
+    media_session->audio_codec = codec;
     SS4S_AudioInfo info = {
-            .codec = SS4S_AUDIO_PCM_S16LE,
+            .codec = codec,
             .numOfChannels = (int) config->channels,
             .sampleRate = (int) config->frequency,
             .samplesPerFrame = samples_per_frame,
@@ -189,17 +237,26 @@ static void audio_stop(IHS_Session *session, void *context) {
     (void) session;
     stream_media_session_t *media_session = (stream_media_session_t *) context;
     SS4S_PlayerAudioClose(media_session->player);
-    opus_multistream_decoder_destroy(media_session->opus_decoder);
-    free(media_session->pcm_buffer);
+    audio_free_decoder(media_session);
 }
 
 static int audio_submit(IHS_Session *session, IHS_Buffer *data, void *context) {
     (void) session;
     stream_media_session_t *media_session = (stream_media_session_t *) context;
-    int decode_len = opus_multistream_decode(media_session->opus_decoder, data->data + data->offset, data->size,
+    const unsigned char *payload = data->data + data->offset;
+    if (media_session->audio_codec == SS4S_AUDIO_AAC) {
+        return SS4S_PlayerAudioFeed(media_session->player, payload, data->size);
+    }
+    int decode_len = opus_multistream_decode(media_session->opus_decoder, payload, data->size,
                                              media_session->pcm_buffer, media_session->pcm_buffer_size, 0);
+    if (decode_len <= 0) {
+        /* opus_multistream_decode returns < 0 on failure. Guard against the
+         * signed→size_t sign-extension that would otherwise feed a huge
+         * length into SS4S_PlayerAudioFeed. */
+        return 0;
+    }
     return SS4S_PlayerAudioFeed(media_session->player, (const unsigned char *) media_session->pcm_buffer,
-                                media_session->pcm_unit_size * decode_len);
+                                media_session->pcm_unit_size * (size_t) decode_len);
 }
 
 static int video_start(IHS_Session *session, const IHS_StreamVideoConfig *config, void *context) {
