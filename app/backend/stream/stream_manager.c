@@ -323,8 +323,12 @@ static void session_disconnected(IHS_Session *session, void *context) {
 static void session_show_cursor(IHS_Session *session, float x, float y, void *context) {
     (void) session;
     stream_manager_t *manager = (stream_manager_t *) context;
-    if (manager->capture_width <= 0 && manager->capture_height <= 0 || manager->viewport_width <= 0 ||
-        manager->viewport_height <= 0) {
+    /* Any non-positive dimension means we cannot scale safely. Previous
+     * code used `&&` between the capture pair and `||` to viewport, which
+     * binds as (cap_w<=0 && cap_h<=0) || vp_w<=0 || vp_h<=0 and could let
+     * a single zero through to a divide-by-zero on lines 335/337. */
+    if (manager->capture_width <= 0 || manager->capture_height <= 0 ||
+        manager->viewport_width <= 0 || manager->viewport_height <= 0) {
         return;
     }
     if (stream_manager_is_overlay_opened(manager)) {
@@ -334,6 +338,9 @@ static void session_show_cursor(IHS_Session *session, float x, float y, void *co
                           (float) manager->viewport_height / manager->capture_height);
     float dst_width = (float) manager->capture_width * scale, dst_height = (float) manager->capture_height * scale;
     SDL_Point *point = calloc(1, sizeof(SDL_Point));
+    if (point == NULL) {
+        return;
+    }
     point->x = (int) (((float) manager->viewport_width - dst_width) / 2.0f + dst_width * x);
     point->y = (int) (((float) manager->viewport_height - dst_height) / 2.0f + dst_height * y);
     app_run_on_main(manager->app, session_show_cursor_main, point);

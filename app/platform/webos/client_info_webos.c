@@ -42,13 +42,19 @@ bool client_info_load(client_info_t *info) {
 
     unsigned char sha1[20];
     mbedtls_sha1((const unsigned char *) serial_number_buf.m_str, serial_number_buf.m_len, sha1);
-    memcpy(&info->device_id, &sha1[4], 16);
+    /* device_id is a uint64_t — copy exactly its size from sha1. The previous
+     * 16-byte memcpy overran into secret_key, which was later overwritten by
+     * mbedtls_sha256 below; correct today only by accident of struct layout. */
+    memcpy(&info->device_id, &sha1[4], sizeof(info->device_id));
 
     mbedtls_sha256((const unsigned char *) serial_number_buf.m_str, serial_number_buf.m_len, info->secret_key, 0);
 
     char name[64];
-    snprintf(name, 64, "webOS TV %.*s", module_name_buf.m_len, module_name_buf.m_str);
-    info->name = strndup(name, 64);
+    /* %.*s precision argument must be `int`, not size_t — varargs ABI mismatch
+     * on 64-bit. Clamp to a value that fits both the format and the buffer. */
+    int model_len = module_name_buf.m_len > 50 ? 50 : (int) module_name_buf.m_len;
+    snprintf(name, sizeof(name), "webOS TV %.*s", model_len, module_name_buf.m_str);
+    info->name = strndup(name, sizeof(name));
 
     jdomparser_release(&parser);
 

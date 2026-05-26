@@ -199,7 +199,7 @@ static bool use_windowed() {
 }
 
 void app_ihs_log(IHS_LogLevel level, const char *tag, const char *message) {
-    char app_tag[32] = "IHS.";
-    strncpy(app_tag + 4, tag, 28);
+    char app_tag[32];
+    snprintf(app_tag, sizeof(app_tag), "IHS.%s", tag);
     commons_log_printf((commons_log_level) level, app_tag, "%s", message);
 }

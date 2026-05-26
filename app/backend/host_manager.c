@@ -170,6 +170,12 @@ static void client_streaming_success(IHS_Client *client, const IHS_HostInfo *hos
     host_manager_streaming_result_t *result = SDL_calloc(1, sizeof(host_manager_streaming_result_t));
     result->host = *host;
     result->session.address = *address;
+    if (sessionKeyLen > sizeof(result->session.sessionKey)) {
+        commons_log_error("Client", "Rejected oversized session key (%zu bytes, max %zu)",
+                          sessionKeyLen, sizeof(result->session.sessionKey));
+        SDL_free(result);
+        return;
+    }
     SDL_memcpy(result->session.sessionKey, sessionKey, sessionKeyLen);
     result->session.sessionKeyLen = sessionKeyLen;
     app_run_on_main(manager->app, client_streaming_success_main, result);
