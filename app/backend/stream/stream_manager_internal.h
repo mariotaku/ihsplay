@@ -2,6 +2,7 @@
 
 #include "stream_manager.h"
 #include "stream_media.h"
+#include "stream_evmouse.h"
 
 #include "array_list.h"
 
@@ -19,6 +20,7 @@ struct stream_manager_t {
     stream_manager_state_t state;
 
     stream_media_session_t *media;
+    stream_evmouse_t *evmouse;
     IHS_Session *session;
     SDL_TimerID back_timer;
     int back_counter;

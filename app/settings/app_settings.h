@@ -10,6 +10,8 @@ typedef struct os_info_t os_info_t;
 typedef struct app_settings_t {
     bool enable_input;
     bool relmouse;
+    /** Read raw mouse input from /dev/input (webOS only). Off by default. */
+    bool evmouse;
     /** The pointer references to modules */
     const char *audio_driver;
     /** The pointer references to modules */

@@ -1,5 +1,4 @@
 #include "app.h"
-#include "ui/app_ui.h"
 
 #include "stream_input.h"
 #include "stream_manager_internal.h"
@@ -50,8 +49,12 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
             if (manager->app->settings->relmouse) {
                 IHS_SessionSendMouseMovement(manager->session, event->motion.xrel, event->motion.yrel);
             } else {
-                int w, h;
-                SDL_GetWindowSize(manager->app->ui->window, &w, &h);
+                /* Use cached viewport size rather than SDL_GetWindowSize so this
+                 * handler is safe to call from the evmouse worker thread. */
+                int w = manager->viewport_width, h = manager->viewport_height;
+                if (w <= 0 || h <= 0) {
+                    return true;
+                }
                 IHS_SessionSendMousePosition(manager->session, (float) event->motion.x / (float) w,
                                              (float) event->motion.y / (float) h);
             }

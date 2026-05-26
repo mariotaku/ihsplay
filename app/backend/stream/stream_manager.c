@@ -15,6 +15,7 @@
 
 #include "backend/input_manager.h"
 #include "logging.h"
+#include "stream_evmouse.h"
 
 static void session_initialized(IHS_Session *session, void *context);
 
@@ -117,6 +118,14 @@ bool stream_manager_start_session(stream_manager_t *manager, const IHS_SessionIn
 
     stream_media_session_t *media = stream_media_create(manager);
     manager->media = media;
+#ifdef __WEBOS__
+    if (manager->app->settings->evmouse) {
+        manager->evmouse = session_evmouse_create(manager);
+        if (manager->evmouse == NULL) {
+            commons_log_warn("StreamManager", "session_evmouse_create failed; continuing without raw mouse input");
+        }
+    }
+#endif
     IHS_Session *session = IHS_SessionCreate(&manager->app->client_info.config, info);
     IHS_SessionSetLogFunction(session, app_ihs_log);
     IHS_SessionSetSessionCallbacks(session, &session_callbacks, manager);
@@ -359,6 +368,9 @@ static void session_disconnected_main(app_t *app, void *context) {
     event_context_t *ec = context;
     stream_manager_t *manager = ec->manager;
     grab_mouse(manager, false);
+    if (manager->evmouse != NULL) {
+        session_evmouse_interrupt(manager->evmouse);
+    }
     listeners_list_notify(manager->listeners, stream_manager_listener_t, disconnected,
                           (const IHS_SessionInfo *) ec->arg1, ec->value1);
 }
@@ -378,6 +390,10 @@ static void destroy_session_main(app_t *app, void *context) {
     IHS_SessionDestroy(session);
     stream_media_destroy(app->stream_manager->media);
     app->stream_manager->media = NULL;
+    if (app->stream_manager->evmouse != NULL) {
+        session_evmouse_destroy(app->stream_manager->evmouse);
+        app->stream_manager->evmouse = NULL;
+    }
 }
 
 static void controller_back_pressed(stream_manager_t *manager) {

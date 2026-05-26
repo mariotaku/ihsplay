@@ -16,6 +16,7 @@ void app_settings_init(app_settings_t *settings, const os_info_t *os_info) {
     }
     settings->enable_input = true;
     settings->relmouse = true;
+    settings->evmouse = false;
 
     SS4S_ModulePreferences preferences = {.audio_module = NULL, .video_module = NULL};
     SS4S_ModuleSelection selection = {.audio_module = NULL, .video_module = NULL};
