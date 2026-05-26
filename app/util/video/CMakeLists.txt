@@ -1,2 +1,0 @@
-add_subdirectory(sps)
-target_link_libraries(ihsplay PRIVATE sps_util)

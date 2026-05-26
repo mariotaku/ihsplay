@@ -5,10 +5,44 @@
 #include "stream_manager.h"
 #include "app.h"
 #include "logging.h"
-#include "util/video/sps/include/sps_util.h"
+#include "sps_parser.h"
 
 #include <opus_multistream.h>
 #include <SDL2/SDL.h>
+
+/* Locate the first NAL unit in an Annex-B byte stream whose header byte matches
+ * nal_header_check(byte) == true. Returns a pointer to the NAL header byte
+ * (suitable for sps_parse_dimension_*), or NULL if no match is found. */
+static const unsigned char *find_nal(const unsigned char *data, size_t size,
+                                     bool (*nal_header_check)(unsigned char)) {
+    int consecutive_zeroes = 0;
+    bool in_start_code = false;
+    for (size_t i = 0; i < size; ++i) {
+        unsigned char b = data[i];
+        if (in_start_code) {
+            in_start_code = false;
+            if (nal_header_check(b)) {
+                return &data[i];
+            }
+            consecutive_zeroes = 0;
+        } else if (b == 0) {
+            consecutive_zeroes++;
+        } else if (consecutive_zeroes >= 2 && b == 1) {
+            in_start_code = true;
+        } else {
+            consecutive_zeroes = 0;
+        }
+    }
+    return NULL;
+}
+
+static bool is_h264_sps(unsigned char b) {
+    return (b & 0x1F) == 7;
+}
+
+static bool is_hevc_sps(unsigned char b) {
+    return ((b & 0x7E) >> 1) == 33;
+}
 
 struct stream_media_session_t {
     stream_manager_t *manager;
@@ -210,13 +244,20 @@ static int video_submit(IHS_Session *session, IHS_Buffer *data, IHS_StreamVideoF
         sflgs = SS4S_VIDEO_FEED_DATA_KEYFRAME;
         sps_dimension_t dimension = {0, 0};
         bool dimension_parsed = false;
+        const unsigned char *frame = IHS_BufferPointer(data);
         switch (media_session->video_info.codec) {
             case SS4S_VIDEO_H264: {
-                dimension_parsed = sps_util_parse_dimension_h264(IHS_BufferPointer(data), data->size, &dimension);
+                const unsigned char *sps = find_nal(frame, data->size, is_h264_sps);
+                if (sps != NULL) {
+                    dimension_parsed = sps_parse_dimension_h264(sps, &dimension);
+                }
                 break;
             }
             case SS4S_VIDEO_H265: {
-                dimension_parsed = sps_util_parse_dimension_hevc(IHS_BufferPointer(data), data->size, &dimension);
+                const unsigned char *sps = find_nal(frame, data->size, is_hevc_sps);
+                if (sps != NULL) {
+                    dimension_parsed = sps_parse_dimension_hevc(sps, &dimension);
+                }
                 break;
             }
             default: {

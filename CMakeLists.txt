@@ -52,7 +52,7 @@ find_package(MbedTLS)
 # Use SDL2 for window creation and event handling.
 if (TARGET_WEBOS)
     set(CMAKE_INSTALL_LIBDIR lib/backports)
-    set(SDL2_BACKPORT_REVISION "webOS-2.30.x")
+    set(SDL2_BACKPORT_RELEASE "release-2.30.12-webos.2")
     include(ExternalSDL2BackportForWebOS)
     unset(CMAKE_INSTALL_LIBDIR)
 else ()
@@ -106,7 +106,7 @@ add_subdirectory(app)
 target_include_directories(ihsplay PRIVATE app)
 
 target_link_libraries(ihsplay PRIVATE lvgl ihslib ihslib-hid-sdl ss4s commons-array-list commons-os-info
-        commons-logging commons-ss4s-modules-list)
+        commons-logging commons-ss4s-modules-list commons-evmouse commons-sps-parser)
 target_link_libraries(ihsplay PRIVATE lv_gridview)
 
 get_target_property(SS4S_MODULE_LIBRARY_OUTPUT_DIRECTORY ss4s SS4S_MODULE_LIBRARY_OUTPUT_DIRECTORY)
