@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "widgets.h"
 
 lv_obj_t *settings_select_create(lv_obj_t *parent, const char *name) {
@@ -10,4 +12,74 @@ lv_obj_t *settings_select_create(lv_obj_t *parent, const char *name) {
     lv_obj_align(dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
     return item;
+}
+
+/* Heap state captured by the three checkbox handlers; freed via LV_EVENT_DELETE
+ * so the lifetime is bound to the widget. Pattern lifted from moonlight-tv's
+ * pref_obj.c — keeps the row helper's signature small and avoids passing the
+ * bool* through a separate ownership channel. */
+typedef struct checkbox_attrs_t {
+    bool *value;
+    bool reverse;
+} checkbox_attrs_t;
+
+static void checkbox_attrs_free(lv_event_t *e) {
+    free(lv_event_get_user_data(e));
+}
+
+static void checkbox_value_write_back(lv_event_t *e) {
+    checkbox_attrs_t *attrs = lv_event_get_user_data(e);
+    bool checked = lv_obj_has_state(lv_event_get_current_target(e), LV_STATE_CHECKED);
+    *attrs->value = checked ^ attrs->reverse;
+}
+
+/* LVGL's gamepad nav can momentarily desync the checkbox visual from the
+ * bound value when the user dpads off and back. Restore the visual to match
+ * `*value ^ reverse` on every dpad key event. Mirrors moonlight-tv's
+ * pref_checkable_dpad_check_restore. */
+static void checkbox_dpad_restore(lv_event_t *e) {
+    uint32_t key = lv_event_get_key(e);
+    if (key != LV_KEY_UP && key != LV_KEY_DOWN && key != LV_KEY_LEFT && key != LV_KEY_RIGHT) {
+        return;
+    }
+    checkbox_attrs_t *attrs = lv_event_get_user_data(e);
+    lv_obj_t *target = lv_event_get_current_target(e);
+    if (*attrs->value ^ attrs->reverse) {
+        lv_obj_add_state(target, LV_STATE_CHECKED);
+    } else {
+        lv_obj_clear_state(target, LV_STATE_CHECKED);
+    }
+}
+
+lv_obj_t *settings_checkbox_create(lv_obj_t *parent, const char *title, bool *value, bool reverse) {
+    lv_obj_t *checkbox = lv_checkbox_create(parent);
+    lv_checkbox_set_text(checkbox, title);
+    lv_obj_set_size(checkbox, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(checkbox, LV_DPX(10), 0);
+    lv_obj_set_style_radius(checkbox, LV_DPX(4), 0);
+
+    /* ihsplay's theme (app/lvgl/theme.c apply_cb) has no clause for
+     * lv_checkbox_class, so the indicator would otherwise render as a 0-size
+     * invisible square (moonlight-tv's theme handles this; ours doesn't yet).
+     * Apply visible geometry + a fill that toggles with LV_STATE_CHECKED. */
+    lv_obj_set_style_pad_all(checkbox, LV_DPX(4), LV_PART_INDICATOR);
+    lv_obj_set_style_radius(checkbox, LV_DPX(3), LV_PART_INDICATOR);
+    lv_obj_set_style_border_width(checkbox, LV_DPX(2), LV_PART_INDICATOR);
+    lv_obj_set_style_border_color(checkbox, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_border_opa(checkbox, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(checkbox, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(checkbox, lv_color_white(), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(checkbox, LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_CHECKED);
+
+    checkbox_attrs_t *attrs = malloc(sizeof(*attrs));
+    attrs->value = value;
+    attrs->reverse = reverse;
+    lv_obj_add_event_cb(checkbox, checkbox_value_write_back, LV_EVENT_CLICKED, attrs);
+    lv_obj_add_event_cb(checkbox, checkbox_dpad_restore, LV_EVENT_KEY, attrs);
+    lv_obj_add_event_cb(checkbox, checkbox_attrs_free, LV_EVENT_DELETE, attrs);
+
+    if (*value ^ reverse) {
+        lv_obj_add_state(checkbox, LV_STATE_CHECKED);
+    }
+    return checkbox;
 }

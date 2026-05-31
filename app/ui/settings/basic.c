@@ -1,6 +1,7 @@
 #include "app.h"
 #include "basic.h"
 #include "widgets.h"
+#include "ui/app_ui.h"
 
 #include "config.h"
 
@@ -10,7 +11,8 @@ typedef struct basic_fragment {
 } basic_fragment;
 
 static void constructor(lv_fragment_t *self, void *arg) {
-
+    basic_fragment *fragment = (basic_fragment *) self;
+    fragment->app = ((app_ui_fragment_args_t *) arg)->app;
 }
 
 static void destructor(lv_fragment_t *self) {
@@ -34,6 +36,8 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
 #endif
     settings_select_create(list, "Audio Backend");
     settings_select_create(list, "Video Decoder");
+    settings_checkbox_create(list, "Enable Input",
+                             &((basic_fragment *) self)->app->settings->enable_input, false);
     return list;
 }
 
