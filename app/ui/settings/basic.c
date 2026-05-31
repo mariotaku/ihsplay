@@ -20,10 +20,10 @@ typedef struct basic_fragment {
 } basic_fragment;
 
 static const settings_dropdown_int_pair_entry_t resolution_entries[] = {
-        {"1280 x 720", 1280, 720},
-        {"1920 x 1080", 1920, 1080},
-        {"2560 x 1440", 2560, 1440},
-        {"3840 x 2160", 3840, 2160},
+        {"720p (1280 x 720)", 1280, 720},
+        {"1080p (1920 x 1080)", 1920, 1080},
+        {"1440p (2560 x 1440)", 2560, 1440},
+        {"4K (3840 x 2160)", 3840, 2160},
 };
 
 /* Build a stable string-entry list filtered by has_video / has_audio. The
