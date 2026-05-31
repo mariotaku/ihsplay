@@ -82,6 +82,12 @@ if (NOT MBEDTLS_FOUND)
     list(POP_BACK CMAKE_MESSAGE_INDENT)
 endif ()
 
+# inih provides the SAX-style ini_parse reader. commons ships ExternalINIH for
+# the case where no system package is available; statically link to avoid an
+# RPATH dance on webOS.
+set(INIH_STATIC ON)
+include(ExternalINIH)
+
 if (TARGET_WEBOS)
 #    set(IHSLIB_SDL_TARGETVERSION "2.28.0")
     set(SS4S_MODULE_DISABLE_MMAL ON)
@@ -106,7 +112,9 @@ add_subdirectory(app)
 target_include_directories(ihsplay PRIVATE app)
 
 target_link_libraries(ihsplay PRIVATE lvgl ihslib ihslib-hid-sdl ss4s commons-array-list commons-os-info
-        commons-logging commons-ss4s-modules-list commons-evmouse commons-sps-parser)
+        commons-logging commons-ss4s-modules-list commons-evmouse commons-sps-parser commons-ini-writer
+        ${INIH_LIBRARIES})
+target_include_directories(ihsplay SYSTEM PRIVATE ${INIH_INCLUDE_DIRS})
 target_link_libraries(ihsplay PRIVATE lv_gridview)
 
 get_target_property(SS4S_MODULE_LIBRARY_OUTPUT_DIRECTORY ss4s SS4S_MODULE_LIBRARY_OUTPUT_DIRECTORY)

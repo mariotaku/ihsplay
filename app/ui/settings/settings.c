@@ -72,6 +72,11 @@ static bool event_cb(lv_fragment_t *self, int code, void *data) {
     (void) data;
     settings_fragment *fragment = (settings_fragment *) self;
     if (code == APP_UI_NAV_BACK) {
+        /* Persist whatever the user changed in this session. Saving on close
+         * keeps the ini write rate low (one write per visit to settings) and
+         * matches the natural "I'm done editing" moment; matches moonlight's
+         * pattern where settings_save runs when leaving the settings view. */
+        app_settings_save(fragment->app->settings);
         app_ui_pop_top_fragment(fragment->app->ui);
         return true;
     }

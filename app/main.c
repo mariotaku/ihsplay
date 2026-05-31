@@ -48,7 +48,12 @@ int main(int argc, char *argv[]) {
     }
 
     app_settings_t settings;
-    app_settings_init(&settings, &os_info);
+    char *conf_dir = SDL_GetPrefPath("com.mariotaku", "ihsplay");
+    app_settings_init(&settings, &os_info, conf_dir);
+    SDL_free(conf_dir);
+    /* Load saved overrides on top of the defaults. First-run / missing file is
+     * not an error — defaults stand. */
+    app_settings_load(&settings);
 
     SS4S_Config ss4s_config = {
             .audioDriver = settings.audio_driver,
