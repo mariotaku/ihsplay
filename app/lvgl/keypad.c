@@ -18,6 +18,16 @@ typedef struct keyboard_state_t {
     uint32_t ev_key;
     lv_indev_state_t state;
     bool changed;
+    /**
+     * Snapshot taken in handle_esc on PRESS, consumed on RELEASE.
+     * `esc_press_focused` is the object focused at press time; on release we
+     * use it to detect whether a dropdown was open then and is now closed —
+     * i.e., the focused widget consumed the ESC. In that case we must NOT
+     * fire NAV_BACK or we'd both close the dropdown AND pop the screen on a
+     * single keypress.
+     */
+    lv_obj_t *esc_press_focused;
+    bool esc_press_dropdown_open;
 } keyboard_state_t;
 
 static void read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data);
@@ -136,25 +146,45 @@ static void read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
 }
 
 /**
- * Special case for esc keys
- * @param state
+ * ESC / B-button / webOS-back is a dual-purpose key: focused widgets that
+ * have a "cancel" affordance (currently just dropdowns) consume the press,
+ * while otherwise it should pop the fragment stack. The strategy:
+ *
+ *   - on PRESS, snapshot which widget is focused and whether (if it's a
+ *     dropdown) its popup is open;
+ *   - on RELEASE, fire APP_UI_NAV_BACK UNLESS the focused widget was the
+ *     same dropdown and the popup was open at press and is now closed —
+ *     in that case LVGL already handled the press internally and we must
+ *     not also pop the screen.
+ *
+ * Posting on release rather than press avoids the user seeing a flash of
+ * the previous screen while still holding the key.
  */
 static void handle_esc(keyboard_state_t *state) {
     lv_group_t *group = app_ui_get_input_group(state->app->ui);
     lv_obj_t *focused = lv_group_get_focused(group);
-    if (focused == NULL) {
-        // Next key event will not be handled by any object. Send global BACK event
-        if (state->state == LV_INDEV_STATE_RELEASED) {
-            app_post_event(state->app, APP_UI_NAV_BACK, NULL, NULL);
-        }
+
+    if (state->state == LV_INDEV_STATE_PRESSED) {
+        state->esc_press_focused = focused;
+        state->esc_press_dropdown_open = focused != NULL
+                                         && lv_obj_has_class(focused, &lv_dropdown_class)
+                                         && lv_dropdown_is_open(focused);
         return;
     }
-    // TODO: for things like dropdown, cancel event will be sent when ESC pressed.
-    //  So we can compare PRESS and RELEASE event to see if it's closed or not. Send BACK event if no state change.
-    if (state->state == LV_INDEV_STATE_PRESSED) {
-        // Backup object state (e.g. is dropdown opened)
-    } else {
-        // Compare object state, and send BACK event if no change.
+
+    /* RELEASED. */
+    bool widget_consumed = false;
+    if (state->esc_press_focused != NULL
+        && state->esc_press_focused == focused
+        && state->esc_press_dropdown_open
+        && lv_obj_has_class(focused, &lv_dropdown_class)
+        && !lv_dropdown_is_open(focused)) {
+        widget_consumed = true;
+    }
+    state->esc_press_focused = NULL;
+    state->esc_press_dropdown_open = false;
+
+    if (!widget_consumed) {
         app_post_event(state->app, APP_UI_NAV_BACK, NULL, NULL);
     }
 }
