@@ -107,13 +107,14 @@ array_list_t *host_manager_get_hosts(host_manager_t *manager) {
 }
 
 void host_manager_session_request(host_manager_t *manager, const IHS_HostInfo *host) {
+    const app_settings_t *settings = manager->app->settings;
     IHS_StreamingRequest request = {
             .audioChannelCount = 2,
             .streamingEnable.audio = true,
             .streamingEnable.video = true,
             .streamingEnable.input = true,
-            .maxResolution.x = 1920,
-            .maxResolution.y = 1080,
+            .maxResolution.x = settings->requested_width > 0 ? settings->requested_width : 1920,
+            .maxResolution.y = settings->requested_height > 0 ? settings->requested_height : 1080,
     };
     IHS_ClientStreamingRequest(manager->client, host, &request);
 }

@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 
 #include "widgets.h"
 
@@ -11,6 +12,134 @@ lv_obj_t *settings_select_create(lv_obj_t *parent, const char *name) {
     lv_obj_set_width(dropdown, LV_PCT(50));
     lv_obj_align(dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    return item;
+}
+
+/* Lifetime + write-back state for the string + int-pair dropdowns. Heap-
+ * allocated per widget, freed on LV_EVENT_DELETE. Same pattern as the
+ * checkbox attrs above. */
+typedef struct dropdown_string_attrs_t {
+    const settings_dropdown_string_entry_t *entries;
+    size_t num_entries;
+    const char **value;
+} dropdown_string_attrs_t;
+
+typedef struct dropdown_int_pair_attrs_t {
+    const settings_dropdown_int_pair_entry_t *entries;
+    size_t num_entries;
+    int *value_a;
+    int *value_b;
+} dropdown_int_pair_attrs_t;
+
+static void dropdown_attrs_free(lv_event_t *e) {
+    free(lv_event_get_user_data(e));
+}
+
+static void dropdown_string_value_changed(lv_event_t *e) {
+    dropdown_string_attrs_t *attrs = lv_event_get_user_data(e);
+    uint16_t idx = lv_dropdown_get_selected(lv_event_get_current_target(e));
+    if (idx >= attrs->num_entries) {
+        return;
+    }
+    *attrs->value = attrs->entries[idx].value;
+}
+
+static void dropdown_int_pair_value_changed(lv_event_t *e) {
+    dropdown_int_pair_attrs_t *attrs = lv_event_get_user_data(e);
+    uint16_t idx = lv_dropdown_get_selected(lv_event_get_current_target(e));
+    if (idx >= attrs->num_entries) {
+        return;
+    }
+    *attrs->value_a = attrs->entries[idx].value_a;
+    *attrs->value_b = attrs->entries[idx].value_b;
+}
+
+/* Build a label-row + right-aligned dropdown, append `entries` as options,
+ * and return both pieces. The dropdown is what callers want for event
+ * binding; the row is what the parent flex container wants for layout. */
+static lv_obj_t *make_select_row(lv_obj_t *parent, const char *name, lv_obj_t **out_dropdown) {
+    lv_obj_t *item = lv_label_create(parent);
+    lv_label_set_text(item, name);
+    lv_obj_set_width(item, LV_PCT(100));
+
+    lv_obj_t *dropdown = lv_dropdown_create(item);
+    lv_obj_set_width(dropdown, LV_PCT(50));
+    lv_obj_align(dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_dropdown_clear_options(dropdown);
+    *out_dropdown = dropdown;
+    return item;
+}
+
+lv_obj_t *settings_select_string_create(lv_obj_t *parent, const char *name,
+                                        const settings_dropdown_string_entry_t *entries, size_t num_entries,
+                                        const char **value) {
+    lv_obj_t *dropdown;
+    lv_obj_t *item = make_select_row(parent, name, &dropdown);
+
+    /* Empty list — leave the dropdown disabled so the user doesn't see an
+     * interactive control bound to nothing. */
+    if (num_entries == 0) {
+        lv_obj_add_state(dropdown, LV_STATE_DISABLED);
+        return item;
+    }
+
+    int match = -1;
+    for (size_t i = 0; i < num_entries; i++) {
+        lv_dropdown_add_option(dropdown, entries[i].name, LV_DROPDOWN_POS_LAST);
+        if (match < 0 && *value != NULL && entries[i].value != NULL
+            && strcmp(*value, entries[i].value) == 0) {
+            match = (int) i;
+        }
+    }
+    if (match < 0) {
+        match = 0;
+        /* Keep the bound value consistent with the selected index so the
+         * dropdown's label and *value never disagree. */
+        *value = entries[0].value;
+    }
+    lv_dropdown_set_selected(dropdown, (uint16_t) match);
+
+    dropdown_string_attrs_t *attrs = malloc(sizeof(*attrs));
+    attrs->entries = entries;
+    attrs->num_entries = num_entries;
+    attrs->value = value;
+    lv_obj_add_event_cb(dropdown, dropdown_string_value_changed, LV_EVENT_VALUE_CHANGED, attrs);
+    lv_obj_add_event_cb(dropdown, dropdown_attrs_free, LV_EVENT_DELETE, attrs);
+    return item;
+}
+
+lv_obj_t *settings_select_int_pair_create(lv_obj_t *parent, const char *name,
+                                          const settings_dropdown_int_pair_entry_t *entries, size_t num_entries,
+                                          int *value_a, int *value_b) {
+    lv_obj_t *dropdown;
+    lv_obj_t *item = make_select_row(parent, name, &dropdown);
+
+    if (num_entries == 0) {
+        lv_obj_add_state(dropdown, LV_STATE_DISABLED);
+        return item;
+    }
+
+    int match = -1;
+    for (size_t i = 0; i < num_entries; i++) {
+        lv_dropdown_add_option(dropdown, entries[i].name, LV_DROPDOWN_POS_LAST);
+        if (match < 0 && entries[i].value_a == *value_a && entries[i].value_b == *value_b) {
+            match = (int) i;
+        }
+    }
+    if (match < 0) {
+        match = 0;
+        *value_a = entries[0].value_a;
+        *value_b = entries[0].value_b;
+    }
+    lv_dropdown_set_selected(dropdown, (uint16_t) match);
+
+    dropdown_int_pair_attrs_t *attrs = malloc(sizeof(*attrs));
+    attrs->entries = entries;
+    attrs->num_entries = num_entries;
+    attrs->value_a = value_a;
+    attrs->value_b = value_b;
+    lv_obj_add_event_cb(dropdown, dropdown_int_pair_value_changed, LV_EVENT_VALUE_CHANGED, attrs);
+    lv_obj_add_event_cb(dropdown, dropdown_attrs_free, LV_EVENT_DELETE, attrs);
     return item;
 }
 

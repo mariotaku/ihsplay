@@ -1,9 +1,55 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <lvgl.h>
 
 lv_obj_t *settings_select_create(lv_obj_t *parent, const char *name);
+
+/**
+ * One option in a string-valued dropdown — the user sees `name`, the bound
+ * `const char **` is updated to `value` (a stable pointer, typically owned
+ * by an external list like SS4S_ModuleInfo's id strings).
+ */
+typedef struct settings_dropdown_string_entry_t {
+    const char *name;
+    const char *value;
+} settings_dropdown_string_entry_t;
+
+/**
+ * Label + dropdown row for choosing a string ID from a fixed list. Reuses
+ * settings_select_create's layout (label spans the row, dropdown aligned
+ * right). The dropdown is pre-selected to whichever entry matches `*value`;
+ * if none match the first entry is selected and `*value` is updated to it
+ * so the visible state never lies. On user change `*value` is overwritten
+ * with the chosen entry's `value` pointer.
+ *
+ * Returns the wrapping row label (not the dropdown), matching
+ * settings_select_create's convention.
+ */
+lv_obj_t *settings_select_string_create(lv_obj_t *parent, const char *name,
+                                        const settings_dropdown_string_entry_t *entries, size_t num_entries,
+                                        const char **value);
+
+/**
+ * One option in an int-pair dropdown — typically used for paired settings
+ * like (width, height) where the two ints must change together.
+ */
+typedef struct settings_dropdown_int_pair_entry_t {
+    const char *name;
+    int value_a;
+    int value_b;
+} settings_dropdown_int_pair_entry_t;
+
+/**
+ * Label + dropdown row for choosing a (value_a, value_b) pair from a fixed
+ * list. Selection matches on both ints together; on user change both
+ * `*value_a` and `*value_b` are written atomically (from the LVGL event
+ * thread's perspective — there is no lock).
+ */
+lv_obj_t *settings_select_int_pair_create(lv_obj_t *parent, const char *name,
+                                          const settings_dropdown_int_pair_entry_t *entries, size_t num_entries,
+                                          int *value_a, int *value_b);
 
 /**
  * Create a checkbox row bound to a `bool *`. The checkbox is added as a

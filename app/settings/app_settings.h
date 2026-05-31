@@ -16,6 +16,13 @@ typedef struct app_settings_t {
     const char *audio_driver;
     /** The pointer references to modules */
     const char *video_driver;
+    /**
+     * Maximum video resolution the client requests from the host when starting
+     * a session. The host honors this as an upper bound — it may stream lower
+     * if its own capture/encode pipeline can't keep up. Defaults to 1920x1080.
+     */
+    int requested_width;
+    int requested_height;
     array_list_t modules;
     uint64_t selected_client_id;
 } app_settings_t;
