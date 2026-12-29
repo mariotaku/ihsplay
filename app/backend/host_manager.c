@@ -3,6 +3,7 @@
 #include "app.h"
 #include "host_manager.h"
 
+#include "settings/pairing_keys.h"
 #include "array_list.h"
 #include "util/refcounter.h"
 #include "util/listeners_list.h"
@@ -15,6 +16,7 @@ struct host_manager_t {
     SDL_TimerID timer;
     array_list_t *hosts;
     array_list_t *listeners;
+    pairing_keys_t *pairing_keys;
 };
 
 typedef struct host_manager_session_error_t {
@@ -25,6 +27,7 @@ typedef struct host_manager_session_error_t {
 typedef struct host_manager_authorization_result_t {
     IHS_HostInfo host;
     uint64_t steam_id;
+    uint8_t secret_key[PAIRING_KEY_SIZE];
 } host_manager_authorization_result_t;
 
 typedef struct host_manager_streaming_result_t {
@@ -78,6 +81,7 @@ host_manager_t *host_manager_create(app_t *app) {
     manager->client = IHS_ClientCreate(&app->client_info.config);
     manager->hosts = array_list_create(sizeof(IHS_HostInfo), 16);
     manager->listeners = listeners_list_create();
+    manager->pairing_keys = pairing_keys_create(app->settings->conf_dir);
     IHS_ClientSetLogFunction(manager->client, app_ihs_log);
     IHS_ClientSetDiscoveryCallbacks(manager->client, &discovery_callbacks, manager);
     IHS_ClientSetAuthorizationCallbacks(manager->client, &authorization_callbacks, manager);
@@ -89,6 +93,7 @@ void host_manager_destroy(host_manager_t *manager) {
     IHS_ClientStop(manager->client);
     IHS_ClientThreadedJoin(manager->client);
     IHS_ClientDestroy(manager->client);
+    pairing_keys_destroy(manager->pairing_keys);
     listeners_list_destroy(manager->listeners);
     array_list_destroy(manager->hosts);
     SDL_free(manager);
@@ -116,7 +121,18 @@ void host_manager_session_request(host_manager_t *manager, const IHS_HostInfo *h
             .maxResolution.x = settings->requested_width > 0 ? settings->requested_width : 1920,
             .maxResolution.y = settings->requested_height > 0 ? settings->requested_height : 1080,
     };
-    IHS_ClientStreamingRequest(manager->client, host, &request);
+    /* The key is specific to the host. Hosts paired without a key exchange use our default one. */
+    uint8_t secret_key[PAIRING_KEY_SIZE], previous_key[PAIRING_KEY_SIZE];
+    SDL_memcpy(secret_key, manager->app->client_info.config.secretKey, sizeof(secret_key));
+    pairing_keys_get(manager->pairing_keys, host->clientId, secret_key);
+    IHS_ClientGetSecretKey(manager->client, previous_key);
+    IHS_ClientSetSecretKey(manager->client, secret_key);
+    if (!IHS_ClientStreamingRequest(manager->client, host, &request)) {
+        /* Another request is still pending, and it needs the key of its own host. */
+        IHS_ClientSetSecretKey(manager->client, previous_key);
+    }
+    SDL_memset(secret_key, 0, sizeof(secret_key));
+    SDL_memset(previous_key, 0, sizeof(previous_key));
 }
 
 void host_manager_register_listener(host_manager_t *manager, const host_manager_listener_t *listener, void *context) {
@@ -128,6 +144,8 @@ void host_manager_unregister_listener(host_manager_t *manager, const host_manage
 }
 
 void host_manager_authorization_request(host_manager_t *manager, const IHS_HostInfo *host, const char *pin) {
+    /* A host without key exchange takes our own key from the pairing request. */
+    IHS_ClientSetSecretKey(manager->client, manager->app->client_info.config.secretKey);
     IHS_ClientAuthorizationRequest(manager->client, host, pin);
 }
 
@@ -145,11 +163,12 @@ static void client_host_discovered(IHS_Client *client, const IHS_HostInfo *host,
 
 static void client_authorization_success(IHS_Client *client, const IHS_HostInfo *host, uint64_t steamId,
                                          void *context) {
-    (void) client;
     host_manager_t *manager = context;
     host_manager_authorization_result_t *result = SDL_calloc(1, sizeof(host_manager_authorization_result_t));
     result->host = *host;
     result->steam_id = steamId;
+    /* Read it here, before a following request can switch keys. */
+    IHS_ClientGetSecretKey(client, result->secret_key);
     app_run_on_main(manager->app, client_authorization_success_main, result);
 }
 
@@ -252,8 +271,11 @@ static void client_streaming_failed_main(app_t *app, void *data) {
 static void client_authorization_success_main(app_t *app, void *data) {
     host_manager_t *manager = app->host_manager;
     host_manager_authorization_result_t *result = data;
+    /* Store before notifying: listeners request streaming right away. */
+    pairing_keys_set(manager->pairing_keys, result->host.clientId, result->secret_key);
     listeners_list_notify(manager->listeners, host_manager_listener_t, authorized, &result->host,
                           result->steam_id);
+    SDL_memset(result, 0, sizeof(*result));
     SDL_free(result);
 
 }

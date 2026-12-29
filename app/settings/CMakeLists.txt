@@ -1,1 +1,1 @@
-target_sources(ihsplay PRIVATE settings.c)
+target_sources(ihsplay PRIVATE settings.c pairing_keys.c)

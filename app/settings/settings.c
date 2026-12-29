@@ -13,12 +13,11 @@
 #include "array_list.h"
 #include "os_info.h"
 #include "logging.h"
+#include "util/path_join.h"
 
 #define INI_FULL_MATCH(s, n) (strcmp(section, (s)) == 0 && strcmp(name, (n)) == 0)
 #define INI_NAME_MATCH(n) (strcmp(name, (n)) == 0)
 #define INI_IS_TRUE(v) (strcmp("true", (v)) == 0)
-
-static char *path_join(const char *dir, const char *file);
 
 static void apply_module_preferences(app_settings_t *settings,
                                      const char *audio_pref, const char *video_pref);
@@ -160,22 +159,3 @@ static void apply_module_preferences(app_settings_t *settings,
     settings->video_driver = SS4S_ModuleInfoGetId(selection.video_module);
     settings->audio_driver = SS4S_ModuleInfoGetId(selection.audio_module);
 }
-
-/* Tiny portable join — moonlight uses commons util/path which ihsplay doesn't
- * link. POSIX path semantics are enough here (Windows is not a target). */
-static char *path_join(const char *dir, const char *file) {
-    size_t dlen = strlen(dir);
-    bool needs_sep = dlen > 0 && dir[dlen - 1] != '/';
-    size_t total = dlen + (needs_sep ? 1 : 0) + strlen(file) + 1;
-    char *out = malloc(total);
-    if (out == NULL) {
-        return NULL;
-    }
-    if (needs_sep) {
-        snprintf(out, total, "%s/%s", dir, file);
-    } else {
-        snprintf(out, total, "%s%s", dir, file);
-    }
-    return out;
-}
-
