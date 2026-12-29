@@ -292,6 +292,12 @@ static void session_configuring(IHS_Session *session, IHS_SessionConfig *config,
     stream_manager_t *manager = (stream_manager_t *) context;
     assert (manager->media != NULL);
     config->enableHevc = stream_media_supports_hevc(manager->media);
+    /* Current Steam goes by these, not by the resolution in the streaming request. */
+    const app_settings_t *settings = manager->app->settings;
+    if (settings->requested_width > 0 && settings->requested_height > 0) {
+        config->maxWidth = settings->requested_width;
+        config->maxHeight = settings->requested_height;
+    }
 }
 
 static void session_connected(IHS_Session *session, void *context) {
