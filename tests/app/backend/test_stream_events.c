@@ -15,6 +15,8 @@
 /* How ihsplay_add_test marks a skipped test */
 #define SKIPPED 127
 
+#define TIMESTAMP 1234
+
 static app_t app;
 static int session_placeholder, media_placeholder;
 
@@ -28,6 +30,9 @@ static void *device_list_context;
 static int host_controllers = -1;
 static SDL_sem *list_sent;
 static bool plugged_in, no_virtual_controller;
+
+static IHS_StreamInputMouseWheelDirection wheel[8];
+static int wheel_count;
 
 /** Handle events like the main loop, until the session's thread is done with its callback. */
 static void run_until(const SDL_atomic_t *done) {
@@ -57,6 +62,37 @@ static void test_controller_while_connecting() {
     assert(host_controllers == (int) input_manager_sdl_gamepad_count(app.input_manager));
 }
 
+static void push_wheel(int x, int y) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.wheel.type = SDL_MOUSEWHEEL;
+    event.wheel.x = x;
+    event.wheel.y = y;
+    assert(SDL_PushEvent(&event) == 1);
+}
+
+static void test_wheel() {
+    push_wheel(0, 1);
+    push_wheel(0, -1);
+    push_wheel(1, 0);
+    push_wheel(-1, 0);
+    app_process_events(&app);
+    assert(wheel_count == 4);
+    assert(wheel[0] == IHS_MOUSE_WHEEL_UP);
+    assert(wheel[1] == IHS_MOUSE_WHEEL_DOWN);
+    assert(wheel[2] == IHS_MOUSE_WHEEL_RIGHT);
+    assert(wheel[3] == IHS_MOUSE_WHEEL_LEFT);
+
+    /* evmouse sends the wheel by itself */
+    stream_evmouse_t evmouse;
+    SDL_zero(evmouse);
+    app.stream_manager->evmouse = &evmouse;
+    push_wheel(0, 1);
+    app_process_events(&app);
+    app.stream_manager->evmouse = NULL;
+    assert(wheel_count == 4);
+}
+
 int main() {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) == 0);
@@ -71,6 +107,7 @@ int main() {
     app.stream_manager = stream_manager_create(&app);
 
     test_controller_while_connecting();
+    test_wheel();
 
     stream_manager_stop_active(app.stream_manager);
     run_until(&disconnected);
@@ -154,14 +191,15 @@ bool IHS_HIDHandleSDLEvent(IHS_Session *session, const SDL_Event *event) {
 }
 
 uint32_t IHS_InputTimestampNow() {
-    return 1234;
+    return TIMESTAMP;
 }
 
 bool IHS_SessionSendMouseWheel(IHS_Session *session, uint32_t timestamp,
                                IHS_StreamInputMouseWheelDirection direction) {
-    (void) session;
-    (void) timestamp;
-    (void) direction;
+    assert(session == (IHS_Session *) &session_placeholder);
+    assert(timestamp == TIMESTAMP);
+    assert(wheel_count < 8);
+    wheel[wheel_count++] = direction;
     return true;
 }
 

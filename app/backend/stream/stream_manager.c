@@ -202,9 +202,15 @@ void stream_manager_handle_event(stream_manager_t *manager, const SDL_Event *eve
         }
         case SDL_MOUSEMOTION:
         case SDL_MOUSEBUTTONDOWN:
-        case SDL_MOUSEBUTTONUP:
-        case SDL_MOUSEWHEEL: {
+        case SDL_MOUSEBUTTONUP: {
             stream_input_handle_mouse_event(manager, event);
+            break;
+        }
+        case SDL_MOUSEWHEEL: {
+            /* evmouse reads the wheel from the device already. Don't scroll twice. */
+            if (manager->evmouse == NULL) {
+                stream_input_handle_mouse_event(manager, event);
+            }
             break;
         }
         case SDL_CONTROLLERBUTTONDOWN: {
