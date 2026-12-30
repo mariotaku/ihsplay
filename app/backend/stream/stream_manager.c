@@ -311,9 +311,6 @@ static void session_connected(IHS_Session *session, void *context) {
             .arg1 = (void *) IHS_SessionGetInfo(session),
     };
     app_run_on_main_sync(manager->app, session_connected_main, &ec);
-    if (manager->app->settings->enable_input) {
-        IHS_SessionHIDNotifyDeviceChange(session);
-    }
 }
 
 static void session_disconnected(IHS_Session *session, void *context) {
@@ -367,6 +364,11 @@ static void session_connected_main(app_t *app, void *context) {
     stream_manager_t *manager = ec->manager;
     listeners_list_notify(manager->listeners, stream_manager_listener_t, connected, (const IHS_SessionInfo *) ec->arg1);
     grab_mouse(manager, true);
+    if (manager->app->settings->enable_input) {
+        /* Not in the session's thread: controllers come and go in this one, so an outdated list could
+         * reach the host after the new one, and the host would miss a controller. */
+        IHS_SessionHIDNotifyDeviceChange(manager->session);
+    }
 }
 
 static void session_disconnected_main(app_t *app, void *context) {

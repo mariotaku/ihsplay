@@ -49,6 +49,11 @@ void app_destroy(app_t *app);
 
 void app_quit(app_t *app);
 
+/**
+ * Handle all events in SDL's queue.
+ */
+void app_process_events(app_t *app);
+
 void app_post_event(app_t *app, app_event_type_t type, void *data1, void *data2);
 
 void app_run_on_main(app_t *app, app_run_action_fn action, void *data);
