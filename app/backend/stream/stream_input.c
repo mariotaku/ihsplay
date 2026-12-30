@@ -30,9 +30,9 @@ bool stream_input_handle_key_event(stream_manager_t *manager, const SDL_Keyboard
         return true;
     }
     if (event->state == SDL_PRESSED) {
-        IHS_SessionSendKeyDown(manager->session, event->keysym.scancode);
+        IHS_SessionSendKeyDown(manager->session, IHS_InputTimestampNow(), event->keysym.scancode);
     } else {
-        IHS_SessionSendKeyUp(manager->session, event->keysym.scancode);
+        IHS_SessionSendKeyUp(manager->session, IHS_InputTimestampNow(), event->keysym.scancode);
     }
     return true;
 }
@@ -46,8 +46,10 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
             if (input_manager_get_and_reset_mouse_movement(manager->app->input_manager)) {
                 break;
             }
+            uint32_t timestamp = IHS_InputTimestampNow();
             if (manager->app->settings->relmouse) {
-                IHS_SessionSendMouseMovement(manager->session, event->motion.xrel, event->motion.yrel);
+                IHS_SessionSendMouseMotionRelative(manager->session, timestamp, event->motion.xrel,
+                                                   event->motion.yrel);
             } else {
                 /* Use cached viewport size rather than SDL_GetWindowSize so this
                  * handler is safe to call from the evmouse worker thread. */
@@ -55,8 +57,13 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
                 if (w <= 0 || h <= 0) {
                     return true;
                 }
-                IHS_SessionSendMousePosition(manager->session, (float) event->motion.x / (float) w,
-                                             (float) event->motion.y / (float) h);
+                /* Steam's client always ships the delta alongside the absolute position
+                 * (CStreamClient::SendMouseMotion 0x1f910c); only the relative-capture path
+                 * omits the position. SDL gives us both, so send both. */
+                IHS_SessionSendMouseMotion(manager->session, timestamp,
+                                           (float) event->motion.x / (float) w,
+                                           (float) event->motion.y / (float) h,
+                                           event->motion.xrel, event->motion.yrel);
             }
             return true;
         }
@@ -82,24 +89,27 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
             }
             if (button != 0) {
                 if (event->button.state == SDL_RELEASED) {
-                    IHS_SessionSendMouseUp(manager->session, button);
+                    IHS_SessionSendMouseUp(manager->session, IHS_InputTimestampNow(), button);
                 } else {
-                    IHS_SessionSendMouseDown(manager->session, button);
+                    IHS_SessionSendMouseDown(manager->session, IHS_InputTimestampNow(), button);
                 }
             }
             return true;
         }
         case SDL_MOUSEWHEEL: {
+            uint32_t timestamp = IHS_InputTimestampNow();
             Sint32 x = event->wheel.x, y = event->wheel.y;
             if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
                 x *= -1;
                 y *= -1;
             }
             if (x != 0) {
-                IHS_SessionSendMouseWheel(manager->session, x < 0 ? IHS_MOUSE_WHEEL_LEFT : IHS_MOUSE_WHEEL_RIGHT);
+                IHS_SessionSendMouseWheel(manager->session, timestamp,
+                                          x < 0 ? IHS_MOUSE_WHEEL_LEFT : IHS_MOUSE_WHEEL_RIGHT);
             }
             if (y != 0) {
-                IHS_SessionSendMouseWheel(manager->session, y > 0 ? IHS_MOUSE_WHEEL_UP : IHS_MOUSE_WHEEL_DOWN);
+                IHS_SessionSendMouseWheel(manager->session, timestamp,
+                                          y > 0 ? IHS_MOUSE_WHEEL_UP : IHS_MOUSE_WHEEL_DOWN);
             }
             return true;
         }

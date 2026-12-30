@@ -89,7 +89,8 @@ static void mouse_listener(const evmouse_event_t *event, void *userdata) {
         if (session == NULL) {
             return;
         }
-        IHS_SessionSendMouseMovement(session, event->motion.xrel, event->motion.yrel);
+        IHS_SessionSendMouseMotionRelative(session, IHS_InputTimestampNow(), event->motion.xrel,
+                                           event->motion.yrel);
     } else {
         stream_input_handle_mouse_event(manager, (const SDL_Event *) event);
     }
