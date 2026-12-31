@@ -83,15 +83,7 @@ stream_manager_t *stream_manager_create(app_t *app) {
 }
 
 void stream_manager_destroy(stream_manager_t *manager) {
-    switch (manager->state) {
-        case STREAM_MANAGER_STATE_IDLE: {
-            break;
-        }
-        default: {
-            destroy_session_main(manager->app, manager->session);
-            break;
-        }
-    }
+    assert(manager->session == NULL);
     listeners_list_destroy(manager->listeners);
     free(manager);
 }
@@ -157,6 +149,23 @@ void stream_manager_stop_active(stream_manager_t *manager) {
     }
     manager->requested_disconnect = true;
     IHS_SessionDisconnect(manager->session);
+}
+
+void stream_manager_end_session(stream_manager_t *manager) {
+    app_assert_main_thread(manager->app);
+    if (manager->session == NULL) {
+        return;
+    }
+    if (!manager->requested_disconnect && (manager->state == STREAM_MANAGER_STATE_CONNECTING ||
+                                           manager->state == STREAM_MANAGER_STATE_STREAMING)) {
+        manager->requested_disconnect = true;
+        IHS_SessionDisconnect(manager->session);
+    }
+    /* The session's thread waits until its events are handled here. Joining it right away would never return. */
+    while (manager->session != NULL) {
+        app_process_events(manager->app);
+        SDL_Delay(1);
+    }
 }
 
 bool stream_manager_intercept_event(const stream_manager_t *manager, const SDL_Event *event) {
@@ -402,6 +411,7 @@ static void destroy_session_main(app_t *app, void *context) {
     IHS_Session *session = context;
     IHS_SessionThreadedJoin(session);
     IHS_SessionDestroy(session);
+    app->stream_manager->session = NULL;
     stream_media_destroy(app->stream_manager->media);
     app->stream_manager->media = NULL;
     if (app->stream_manager->evmouse != NULL) {

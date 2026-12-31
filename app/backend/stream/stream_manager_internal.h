@@ -17,7 +17,8 @@ struct stream_manager_t {
     app_t *app;
     array_list_t *listeners;
 
-    stream_manager_state_t state;
+    /* Changed in the session's thread, too */
+    _Atomic stream_manager_state_t state;
 
     stream_media_session_t *media;
     stream_evmouse_t *evmouse;
