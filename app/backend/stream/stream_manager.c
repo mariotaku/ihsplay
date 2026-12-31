@@ -27,15 +27,11 @@ static void session_connected(IHS_Session *session, void *context);
 
 static void session_disconnected(IHS_Session *session, void *context);
 
-static void session_show_cursor(IHS_Session *session, float x, float y, void *context);
-
 // Main thread callbacks
 
 static void session_connected_main(app_t *app, void *context);
 
 static void session_disconnected_main(app_t *app, void *context);
-
-static void session_show_cursor_main(app_t *app, void *context);
 
 static void destroy_session_main(app_t *app, void *context);
 
@@ -65,13 +61,6 @@ static const IHS_StreamSessionCallbacks session_callbacks = {
         .connected = session_connected,
         .disconnected = session_disconnected,
         .finalized = session_finalized,
-};
-
-static const IHS_StreamInputCallbacks input_callbacks = {
-        .showCursor = session_show_cursor,
-//        .hideCursor = session_hide_cursor,
-//        .setCursor = session_set_cursor,
-//        .cursorImage = session_cursor_image,
 };
 
 stream_manager_t *stream_manager_create(app_t *app) {
@@ -121,7 +110,6 @@ bool stream_manager_start_session(stream_manager_t *manager, const IHS_SessionIn
     IHS_Session *session = IHS_SessionCreate(&manager->app->client_info.config, info);
     IHS_SessionSetLogFunction(session, app_ihs_log);
     IHS_SessionSetSessionCallbacks(session, &session_callbacks, manager);
-    IHS_SessionSetInputCallbacks(session, &input_callbacks, manager);
     IHS_SessionSetAudioCallbacks(session, stream_media_audio_callbacks(), media);
     IHS_SessionSetVideoCallbacks(session, stream_media_video_callbacks(), media);
     IHS_SessionHIDAddProvider(session, input_manager_get_hid_provider(manager->app->input_manager));
@@ -347,32 +335,6 @@ static void session_disconnected(IHS_Session *session, void *context) {
     app_run_on_main_sync(manager->app, session_disconnected_main, &ec);
 }
 
-static void session_show_cursor(IHS_Session *session, float x, float y, void *context) {
-    (void) session;
-    stream_manager_t *manager = (stream_manager_t *) context;
-    /* Any non-positive dimension means we cannot scale safely. Previous
-     * code used `&&` between the capture pair and `||` to viewport, which
-     * binds as (cap_w<=0 && cap_h<=0) || vp_w<=0 || vp_h<=0 and could let
-     * a single zero through to a divide-by-zero on lines 335/337. */
-    if (manager->capture_width <= 0 || manager->capture_height <= 0 ||
-        manager->viewport_width <= 0 || manager->viewport_height <= 0) {
-        return;
-    }
-    if (stream_manager_is_overlay_opened(manager)) {
-        return;
-    }
-    float scale = SDL_min((float) manager->viewport_width / manager->capture_width,
-                          (float) manager->viewport_height / manager->capture_height);
-    float dst_width = (float) manager->capture_width * scale, dst_height = (float) manager->capture_height * scale;
-    SDL_Point *point = calloc(1, sizeof(SDL_Point));
-    if (point == NULL) {
-        return;
-    }
-    point->x = (int) (((float) manager->viewport_width - dst_width) / 2.0f + dst_width * x);
-    point->y = (int) (((float) manager->viewport_height - dst_height) / 2.0f + dst_height * y);
-    app_run_on_main(manager->app, session_show_cursor_main, point);
-}
-
 static void session_connected_main(app_t *app, void *context) {
     (void) app;
     event_context_t *ec = context;
@@ -396,14 +358,6 @@ static void session_disconnected_main(app_t *app, void *context) {
     }
     listeners_list_notify(manager->listeners, stream_manager_listener_t, disconnected,
                           (const IHS_SessionInfo *) ec->arg1, ec->value1);
-}
-
-static void session_show_cursor_main(app_t *app, void *context) {
-    stream_manager_t *manager = app->stream_manager;
-    SDL_Point *point = context;
-    input_manager_ignore_next_mouse_movement(manager->app->input_manager);
-//    SDL_WarpMouseInWindow(app->ui->window, point->x, point->y);
-    free(context);
 }
 
 static void destroy_session_main(app_t *app, void *context) {

@@ -25,6 +25,8 @@ static int session_placeholder, media_placeholder, display_placeholder;
 
 static const IHS_StreamSessionCallbacks *callbacks;
 static void *callbacks_context;
+static const IHS_StreamInputCallbacks *input_callbacks;
+static void *input_callbacks_context;
 static SDL_Thread *session_thread;
 
 static const IHS_HIDProviderSDLDeviceList *device_list;
@@ -36,6 +38,9 @@ static bool plugged_in, no_virtual_controller;
 
 static IHS_StreamInputMouseWheelDirection wheel[8];
 static int wheel_count;
+
+static float motion_x, motion_y;
+static int motion_count;
 
 /** Handle events like the main loop, until the session's thread is done with its callback. */
 static void run_until(const SDL_atomic_t *done) {
@@ -96,6 +101,27 @@ static void test_wheel() {
     assert(wheel_count == 4);
 }
 
+/** The host tells where its cursor is after each click. The next movement must reach it all the same. */
+static void test_motion_after_cursor() {
+    stream_manager_set_viewport_size(app->stream_manager, 1280, 720);
+    stream_manager_set_capture_size(app->stream_manager, 1920, 1080);
+    if (input_callbacks != NULL && input_callbacks->showCursor != NULL) {
+        input_callbacks->showCursor((IHS_Session *) &session_placeholder, 0.5f, 0.5f, input_callbacks_context);
+    }
+    app_process_events(app);
+
+    SDL_Event event;
+    SDL_zero(event);
+    event.motion.type = SDL_MOUSEMOTION;
+    event.motion.x = 320;
+    event.motion.y = 540;
+    assert(SDL_PushEvent(&event) == 1);
+    app_process_events(app);
+    assert(motion_count == 1);
+    assert(motion_x == 0.25f);
+    assert(motion_y == 0.75f);
+}
+
 static Uint32 give_up(Uint32 interval, void *what) {
     (void) interval;
     fprintf(stderr, "Still not done: %s\n", (const char *) what);
@@ -140,6 +166,7 @@ int main() {
 
     test_controller_while_connecting();
     test_wheel();
+    test_motion_after_cursor();
     test_quit_while_streaming();
     test_quit_while_connecting(&settings);
 
@@ -164,8 +191,8 @@ void IHS_SessionSetSessionCallbacks(IHS_Session *session, const IHS_StreamSessio
 
 void IHS_SessionSetInputCallbacks(IHS_Session *session, const IHS_StreamInputCallbacks *value, void *context) {
     (void) session;
-    (void) value;
-    (void) context;
+    input_callbacks = value;
+    input_callbacks_context = context;
 }
 
 static int connect_thread(void *session) {
@@ -244,12 +271,13 @@ bool IHS_SessionSendMouseWheel(IHS_Session *session, uint32_t timestamp,
 }
 
 bool IHS_SessionSendMouseMotion(IHS_Session *session, uint32_t timestamp, float x, float y, int dx, int dy) {
-    (void) session;
-    (void) timestamp;
-    (void) x;
-    (void) y;
+    assert(session == (IHS_Session *) &session_placeholder);
+    assert(timestamp == TIMESTAMP);
     (void) dx;
     (void) dy;
+    motion_x = x;
+    motion_y = y;
+    motion_count++;
     return true;
 }
 
