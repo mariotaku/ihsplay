@@ -21,12 +21,18 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      - name: Get Runner Architecture
+        id: arch
+        run: |
+          echo "deb=$(dpkg --print-architecture)" >> "$GITHUB_OUTPUT"
+          echo "machine=$(uname -m)" >> "$GITHUB_OUTPUT"
+
       - name: Download ares-cli-rs
         uses: robinraju/release-downloader@v1.9
         with:
           repository: "webosbrew/ares-cli-rs"
           latest: true
-          fileName: "ares-package_*.deb"
+          fileName: "ares-package_*_${{ steps.arch.outputs.deb }}.deb"
           out-file-path: "temp"
 
       - name: Download Homebrew Toolbox
@@ -34,7 +40,7 @@ jobs:
         with:
           repository: "webosbrew/dev-toolbox-cli"
           latest: true
-          fileName: "webosbrew-toolbox-*.deb"
+          fileName: "webosbrew-toolbox-*_${{ steps.arch.outputs.deb }}.deb"
           out-file-path: "temp"
 
       - name: Install Tools
@@ -45,14 +51,14 @@ jobs:
         with:
           repository: "openlgtv/buildroot-nc4"
           latest: true
-          fileName: "arm-webos-linux-gnueabi_sdk-buildroot.tar.gz"
+          fileName: "arm-webos-linux-gnueabi_sdk-buildroot-${{ steps.arch.outputs.machine }}.tar.gz"
           out-file-path: "/tmp"
 
       - name: Extract webOS NDK
         shell: bash
         working-directory: /tmp
         run: |
-          tar xzf arm-webos-linux-gnueabi_sdk-buildroot.tar.gz
+          tar xzf arm-webos-linux-gnueabi_sdk-buildroot-${{ steps.arch.outputs.machine }}.tar.gz
           ./arm-webos-linux-gnueabi_sdk-buildroot/relocate-sdk.sh
 
       - name: Build
