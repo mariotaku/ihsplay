@@ -39,8 +39,42 @@ static bool plugged_in, no_virtual_controller;
 static IHS_StreamInputMouseWheelDirection wheel[8];
 static int wheel_count;
 
-static float motion_x, motion_y;
-static int motion_count;
+/* The mouse and touch input the host got, in order */
+typedef enum input_kind_t {
+    MOUSE_MOTION,
+    MOUSE_RELATIVE,
+    MOUSE_DOWN,
+    MOUSE_UP,
+    TOUCH_DOWN,
+    TOUCH_MOTION,
+    TOUCH_UP,
+    TOUCH_CANCEL,
+} input_kind_t;
+
+typedef struct input_t {
+    input_kind_t kind;
+    /* The finger, or the mouse button */
+    uint64_t id;
+    float x, y;
+    int dx, dy;
+} input_t;
+
+static input_t inputs[32];
+static int input_count;
+static bool host_takes_touch, host_refuses_touch;
+
+static void add_input(const IHS_Session *session, uint32_t timestamp, input_t input) {
+    assert(session == (const IHS_Session *) &session_placeholder);
+    assert(timestamp == TIMESTAMP);
+    assert(input_count < (int) SDL_arraysize(inputs));
+    inputs[input_count++] = input;
+}
+
+static bool input_is(int index, input_kind_t kind, uint64_t id, float x, float y, int dx, int dy) {
+    const input_t *input = &inputs[index];
+    return index < input_count && input->kind == kind && input->id == id && input->x == x && input->y == y &&
+           input->dx == dx && input->dy == dy;
+}
 
 /** Handle events like the main loop, until the session's thread is done with its callback. */
 static void run_until(const SDL_atomic_t *done) {
@@ -117,9 +151,212 @@ static void test_motion_after_cursor() {
     event.motion.y = 540;
     assert(SDL_PushEvent(&event) == 1);
     app_process_events(app);
-    assert(motion_count == 1);
-    assert(motion_x == 0.25f);
-    assert(motion_y == 0.75f);
+    assert(input_count == 1);
+    assert(input_is(0, MOUSE_MOTION, 0, 0.25f, 0.75f, 0, 0));
+}
+
+/* The finger SDL makes mouse events from, 0 if there is none */
+static SDL_FingerID mouse_finger;
+
+static void push_emulated_mouse(Uint32 type) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = type;
+    /* In relative mode, the position is not where the finger is, and stays there */
+    if (type == SDL_MOUSEMOTION) {
+        event.motion.which = SDL_TOUCH_MOUSEID;
+        event.motion.x = 640;
+        event.motion.y = 360;
+    } else {
+        event.button.which = SDL_TOUCH_MOUSEID;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+        event.button.x = 640;
+        event.button.y = 360;
+    }
+    assert(SDL_PushEvent(&event) == 1);
+}
+
+/** Push what SDL makes for a finger, and handle it. */
+static void finger(Uint32 type, SDL_FingerID id, float x, float y) {
+    if (type == SDL_FINGERDOWN && mouse_finger == 0) {
+        mouse_finger = id;
+        push_emulated_mouse(SDL_MOUSEMOTION);
+        push_emulated_mouse(SDL_MOUSEBUTTONDOWN);
+    } else if (id == mouse_finger && type == SDL_FINGERMOTION) {
+        push_emulated_mouse(SDL_MOUSEMOTION);
+    } else if (id == mouse_finger && type == SDL_FINGERUP) {
+        push_emulated_mouse(SDL_MOUSEBUTTONUP);
+        mouse_finger = 0;
+    }
+    SDL_Event event;
+    SDL_zero(event);
+    event.tfinger.type = type;
+    event.tfinger.fingerId = id;
+    event.tfinger.x = x;
+    event.tfinger.y = y;
+    assert(SDL_PushEvent(&event) == 1);
+    app_process_events(app);
+}
+
+/** A tap and a drag become the left button, at the place of the finger. */
+static void test_touch_as_mouse(bool relmouse) {
+    host_takes_touch = false;
+    app->settings->relmouse = relmouse;
+    stream_manager_set_viewport_size(app->stream_manager, 1280, 720);
+
+    input_count = 0;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    finger(SDL_FINGERUP, 1, 0.25f, 0.5f);
+    assert(input_count == 3);
+    assert(input_is(0, MOUSE_MOTION, 0, 0.25f, 0.5f, 0, 0));
+    assert(input_is(1, MOUSE_DOWN, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+    assert(input_is(2, MOUSE_UP, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+
+    input_count = 0;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    /* Only one finger can be the mouse */
+    finger(SDL_FINGERDOWN, 2, 0.75f, 0.75f);
+    finger(SDL_FINGERMOTION, 1, 0.5f, 0.25f);
+    finger(SDL_FINGERMOTION, 2, 0.125f, 0.125f);
+    finger(SDL_FINGERMOTION, 1, 0.25f, 0.5f);
+    /* 1.25 pixels each: the deltas must add up to the 3 pixels the position moves */
+    finger(SDL_FINGERMOTION, 1, 0.25f + 1.0f / 1024, 0.5f);
+    finger(SDL_FINGERMOTION, 1, 0.25f + 2.0f / 1024, 0.5f);
+    finger(SDL_FINGERUP, 1, 0.25f + 2.0f / 1024, 0.5f);
+    /* The other finger doesn't take over */
+    finger(SDL_FINGERMOTION, 2, 0.5f, 0.5f);
+    finger(SDL_FINGERUP, 2, 0.5f, 0.5f);
+    assert(input_count == 7);
+    assert(input_is(0, MOUSE_MOTION, 0, 0.25f, 0.5f, 0, 0));
+    assert(input_is(1, MOUSE_DOWN, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+    assert(input_is(2, MOUSE_MOTION, 0, 0.5f, 0.25f, 320, -180));
+    assert(input_is(3, MOUSE_MOTION, 0, 0.25f, 0.5f, -320, 180));
+    assert(input_is(4, MOUSE_MOTION, 0, 0.25f + 1.0f / 1024, 0.5f, 1, 0));
+    assert(input_is(5, MOUSE_MOTION, 0, 0.25f + 2.0f / 1024, 0.5f, 2, 0));
+    assert(input_is(6, MOUSE_UP, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+    app->settings->relmouse = false;
+}
+
+/** A host that takes touches gets the fingers, and nothing from the mouse SDL makes of them. */
+static void test_touch() {
+    host_takes_touch = true;
+    input_count = 0;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    finger(SDL_FINGERDOWN, 2, 0.75f, 0.75f);
+    finger(SDL_FINGERMOTION, 1, 0.5f, 0.25f);
+    finger(SDL_FINGERMOTION, 2, 0.125f, 0.125f);
+    finger(SDL_FINGERMOTION, 1, 0.625f, 0.25f);
+    finger(SDL_FINGERUP, 1, 0.625f, 0.25f);
+    finger(SDL_FINGERMOTION, 2, 0.375f, 0.125f);
+    finger(SDL_FINGERUP, 2, 0.375f, 0.125f);
+    assert(input_count == 8);
+    assert(input_is(0, TOUCH_DOWN, 1, 0.25f, 0.5f, 0, 0));
+    assert(input_is(1, TOUCH_DOWN, 2, 0.75f, 0.75f, 0, 0));
+    assert(input_is(2, TOUCH_MOTION, 1, 0.5f, 0.25f, 0, 0));
+    assert(input_is(3, TOUCH_MOTION, 2, 0.125f, 0.125f, 0, 0));
+    assert(input_is(4, TOUCH_MOTION, 1, 0.625f, 0.25f, 0, 0));
+    assert(input_is(5, TOUCH_UP, 1, 0.625f, 0.25f, 0, 0));
+    assert(input_is(6, TOUCH_MOTION, 2, 0.375f, 0.125f, 0, 0));
+    assert(input_is(7, TOUCH_UP, 2, 0.375f, 0.125f, 0, 0));
+
+    /* A real mouse is still a mouse */
+    input_count = 0;
+    SDL_Event event;
+    SDL_zero(event);
+    event.motion.type = SDL_MOUSEMOTION;
+    event.motion.x = 320;
+    event.motion.y = 540;
+    assert(SDL_PushEvent(&event) == 1);
+    SDL_zero(event);
+    event.button.type = SDL_MOUSEBUTTONDOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.state = SDL_PRESSED;
+    assert(SDL_PushEvent(&event) == 1);
+    app_process_events(app);
+    assert(input_count == 2);
+    assert(input_is(0, MOUSE_MOTION, 0, 0.25f, 0.75f, 0, 0));
+    assert(input_is(1, MOUSE_DOWN, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+
+    /* A finger the host didn't get is not followed */
+    input_count = 0;
+    host_refuses_touch = true;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    host_refuses_touch = false;
+    finger(SDL_FINGERMOTION, 1, 0.5f, 0.5f);
+    finger(SDL_FINGERUP, 1, 0.5f, 0.5f);
+    assert(input_count == 0);
+
+    /* No more fingers than the app can keep track of */
+    for (int i = 1; i <= STREAM_MANAGER_MAX_FINGERS + 1; i++) {
+        finger(SDL_FINGERDOWN, i, 0.5f, 0.5f);
+    }
+    assert(input_count == STREAM_MANAGER_MAX_FINGERS);
+    input_count = 0;
+    for (int i = 1; i <= STREAM_MANAGER_MAX_FINGERS + 1; i++) {
+        finger(SDL_FINGERUP, i, 0.5f, 0.5f);
+    }
+    assert(input_count == STREAM_MANAGER_MAX_FINGERS);
+}
+
+/** The host hears nothing of fingers while the overlay is open, so it must not think they are still down. */
+static void test_touch_and_overlay(bool touch) {
+    host_takes_touch = touch;
+    stream_manager_set_viewport_size(app->stream_manager, 1280, 720);
+    input_count = 0;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    finger(SDL_FINGERMOTION, 1, 0.5f, 0.25f);
+
+    input_count = 0;
+    assert(stream_manager_set_overlay_opened(app->stream_manager, true));
+    assert(input_count == 1);
+    if (touch) {
+        assert(input_is(0, TOUCH_CANCEL, 1, 0.5f, 0.25f, 0, 0));
+    } else {
+        assert(input_is(0, MOUSE_UP, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+    }
+
+    input_count = 0;
+    finger(SDL_FINGERMOTION, 1, 0.75f, 0.25f);
+    finger(SDL_FINGERUP, 1, 0.75f, 0.25f);
+    finger(SDL_FINGERDOWN, 2, 0.25f, 0.25f);
+    assert(stream_manager_set_overlay_opened(app->stream_manager, false));
+    finger(SDL_FINGERMOTION, 2, 0.5f, 0.5f);
+    finger(SDL_FINGERUP, 2, 0.5f, 0.5f);
+    assert(input_count == 0);
+
+    /* Canceled by the overlay, and still down when it closes */
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    assert(stream_manager_set_overlay_opened(app->stream_manager, true));
+    assert(stream_manager_set_overlay_opened(app->stream_manager, false));
+    input_count = 0;
+    finger(SDL_FINGERMOTION, 1, 0.75f, 0.25f);
+    finger(SDL_FINGERUP, 1, 0.75f, 0.25f);
+    assert(input_count == 0);
+
+    finger(SDL_FINGERDOWN, 3, 0.25f, 0.5f);
+    finger(SDL_FINGERUP, 3, 0.25f, 0.5f);
+    if (touch) {
+        assert(input_count == 2);
+        assert(input_is(0, TOUCH_DOWN, 3, 0.25f, 0.5f, 0, 0));
+        assert(input_is(1, TOUCH_UP, 3, 0.25f, 0.5f, 0, 0));
+    } else {
+        assert(input_count == 3);
+        assert(input_is(0, MOUSE_MOTION, 0, 0.25f, 0.5f, 0, 0));
+        assert(input_is(1, MOUSE_DOWN, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+        assert(input_is(2, MOUSE_UP, IHS_MOUSE_BUTTON_LEFT, 0, 0, 0, 0));
+    }
+}
+
+static void test_touch_with_input_disabled(bool touch) {
+    host_takes_touch = touch;
+    app->settings->enable_input = false;
+    input_count = 0;
+    finger(SDL_FINGERDOWN, 1, 0.25f, 0.5f);
+    finger(SDL_FINGERMOTION, 1, 0.5f, 0.5f);
+    finger(SDL_FINGERUP, 1, 0.5f, 0.5f);
+    assert(input_count == 0);
+    app->settings->enable_input = true;
 }
 
 static Uint32 give_up(Uint32 interval, void *what) {
@@ -167,6 +404,13 @@ int main() {
     test_controller_while_connecting();
     test_wheel();
     test_motion_after_cursor();
+    test_touch_as_mouse(false);
+    test_touch_as_mouse(true);
+    test_touch();
+    test_touch_and_overlay(false);
+    test_touch_and_overlay(true);
+    test_touch_with_input_disabled(false);
+    test_touch_with_input_disabled(true);
     test_quit_while_streaming();
     test_quit_while_connecting(&settings);
 
@@ -271,14 +515,52 @@ bool IHS_SessionSendMouseWheel(IHS_Session *session, uint32_t timestamp,
 }
 
 bool IHS_SessionSendMouseMotion(IHS_Session *session, uint32_t timestamp, float x, float y, int dx, int dy) {
-    assert(session == (IHS_Session *) &session_placeholder);
-    assert(timestamp == TIMESTAMP);
-    (void) dx;
-    (void) dy;
-    motion_x = x;
-    motion_y = y;
-    motion_count++;
+    add_input(session, timestamp, (input_t) {MOUSE_MOTION, 0, x, y, dx, dy});
     return true;
+}
+
+bool IHS_SessionSendMouseMotionRelative(IHS_Session *session, uint32_t timestamp, int dx, int dy) {
+    add_input(session, timestamp, (input_t) {MOUSE_RELATIVE, 0, 0, 0, dx, dy});
+    return true;
+}
+
+bool IHS_SessionSendMouseDown(IHS_Session *session, uint32_t timestamp, IHS_StreamInputMouseButton button) {
+    add_input(session, timestamp, (input_t) {MOUSE_DOWN, button, 0, 0, 0, 0});
+    return true;
+}
+
+bool IHS_SessionSendMouseUp(IHS_Session *session, uint32_t timestamp, IHS_StreamInputMouseButton button) {
+    add_input(session, timestamp, (input_t) {MOUSE_UP, button, 0, 0, 0, 0});
+    return true;
+}
+
+bool IHS_SessionIsTouchSupported(IHS_Session *session) {
+    assert(session == (IHS_Session *) &session_placeholder);
+    return host_takes_touch;
+}
+
+static bool add_touch(IHS_Session *session, uint32_t timestamp, input_kind_t kind, uint64_t id, float x, float y) {
+    if (!host_takes_touch || host_refuses_touch) {
+        return false;
+    }
+    add_input(session, timestamp, (input_t) {kind, id, x, y, 0, 0});
+    return true;
+}
+
+bool IHS_SessionSendTouchDown(IHS_Session *session, uint32_t timestamp, uint64_t fingerId, float x, float y) {
+    return add_touch(session, timestamp, TOUCH_DOWN, fingerId, x, y);
+}
+
+bool IHS_SessionSendTouchMotion(IHS_Session *session, uint32_t timestamp, uint64_t fingerId, float x, float y) {
+    return add_touch(session, timestamp, TOUCH_MOTION, fingerId, x, y);
+}
+
+bool IHS_SessionSendTouchUp(IHS_Session *session, uint32_t timestamp, uint64_t fingerId, float x, float y) {
+    return add_touch(session, timestamp, TOUCH_UP, fingerId, x, y);
+}
+
+bool IHS_SessionSendTouchCancel(IHS_Session *session, uint32_t timestamp, uint64_t fingerId, float x, float y) {
+    return add_touch(session, timestamp, TOUCH_CANCEL, fingerId, x, y);
 }
 
 /* Needed to link, but of no interest here */
@@ -334,28 +616,6 @@ bool IHS_SessionSendKeyUp(IHS_Session *session, uint32_t timestamp, uint32_t sca
     (void) session;
     (void) timestamp;
     (void) scancode;
-    return true;
-}
-
-bool IHS_SessionSendMouseDown(IHS_Session *session, uint32_t timestamp, IHS_StreamInputMouseButton button) {
-    (void) session;
-    (void) timestamp;
-    (void) button;
-    return true;
-}
-
-bool IHS_SessionSendMouseUp(IHS_Session *session, uint32_t timestamp, IHS_StreamInputMouseButton button) {
-    (void) session;
-    (void) timestamp;
-    (void) button;
-    return true;
-}
-
-bool IHS_SessionSendMouseMotionRelative(IHS_Session *session, uint32_t timestamp, int dx, int dy) {
-    (void) session;
-    (void) timestamp;
-    (void) dx;
-    (void) dy;
     return true;
 }
 

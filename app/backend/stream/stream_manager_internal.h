@@ -13,6 +13,14 @@ typedef enum stream_manager_state_t {
     STREAM_MANAGER_STATE_DISCONNECTING,
 } stream_manager_state_t;
 
+#define STREAM_MANAGER_MAX_FINGERS 10
+
+/* A finger the host knows is down */
+typedef struct stream_finger_t {
+    SDL_FingerID id;
+    float x, y;
+} stream_finger_t;
+
 struct stream_manager_t {
     app_t *app;
     array_list_t *listeners;
@@ -31,4 +39,8 @@ struct stream_manager_t {
     int viewport_width, viewport_height;
     int capture_width, capture_height;
     int overlay_height;
+
+    /* Only used in the main thread */
+    stream_finger_t fingers[STREAM_MANAGER_MAX_FINGERS];
+    int finger_count;
 };
