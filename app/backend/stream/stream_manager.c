@@ -96,6 +96,7 @@ bool stream_manager_start_session(stream_manager_t *manager, const IHS_SessionIn
     manager->back_timer = 0;
     manager->overlay_opened = false;
     manager->requested_disconnect = false;
+    manager->finger_count = 0;
 
     stream_media_session_t *media = stream_media_create(manager);
     manager->media = media;
@@ -200,7 +201,17 @@ void stream_manager_handle_event(stream_manager_t *manager, const SDL_Event *eve
         case SDL_MOUSEMOTION:
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP: {
-            stream_input_handle_mouse_event(manager, event);
+            /* SDL makes these from the first finger. In relative mode they are not where the finger is, so the
+             * finger events are used instead. */
+            if (event->motion.which != SDL_TOUCH_MOUSEID) {
+                stream_input_handle_mouse_event(manager, event);
+            }
+            break;
+        }
+        case SDL_FINGERDOWN:
+        case SDL_FINGERUP:
+        case SDL_FINGERMOTION: {
+            stream_input_handle_touch_event(manager, &event->tfinger);
             break;
         }
         case SDL_MOUSEWHEEL: {
@@ -256,6 +267,10 @@ bool stream_manager_set_overlay_opened(stream_manager_t *manager, bool opened) {
         return false;
     }
     manager->overlay_opened = opened;
+    if (opened) {
+        /* The host won't hear of these fingers anymore */
+        stream_input_cancel_touches(manager);
+    }
     stream_media_set_overlay_shown(manager->media, opened);
     if (opened) {
         app_post_event(manager->app, APP_UI_REQUEST_OVERLAY, NULL, NULL);

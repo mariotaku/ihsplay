@@ -362,6 +362,8 @@ static void set_overlay_visible(session_fragment_t *fragment, bool visible) {
         lv_fragment_t *overlay_fragment = lv_fragment_create(&streaming_overlay_class, fragment->app);
         lv_fragment_manager_replace(fragment->base.child_manager, overlay_fragment, &fragment->base.obj);
         fragment->overlay = overlay_fragment;
+        /* Otherwise, lifting a finger that is already down clicks the picture, which closes the overlay */
+        lv_indev_wait_release(fragment->app->ui->indev.mouse);
     } else {
         lv_fragment_manager_remove(fragment->base.child_manager, fragment->overlay);
         fragment->overlay = NULL;

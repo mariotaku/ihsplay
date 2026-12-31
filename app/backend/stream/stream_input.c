@@ -112,3 +112,84 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
     }
     return false;
 }
+
+static int to_pixel(float position, int size) {
+    return (int) (position * (float) size + 0.5f);
+}
+
+/** Move the mouse to where a finger is. That's absolute even with relmouse set, which is about mice. */
+static void move_mouse_to_finger(stream_manager_t *manager, float from_x, float from_y, float x, float y) {
+    /* Difference of rounded positions, so that rounding errors don't add up */
+    int w = manager->viewport_width, h = manager->viewport_height;
+    IHS_SessionSendMouseMotion(manager->session, IHS_InputTimestampNow(), x, y,
+                               to_pixel(x, w) - to_pixel(from_x, w), to_pixel(y, h) - to_pixel(from_y, h));
+}
+
+void stream_input_handle_touch_event(stream_manager_t *manager, const SDL_TouchFingerEvent *event) {
+    IHS_Session *session = manager->session;
+    bool touch = IHS_SessionIsTouchSupported(session);
+    stream_finger_t *finger = NULL;
+    for (int i = 0; i < manager->finger_count; i++) {
+        if (manager->fingers[i].id == event->fingerId) {
+            finger = &manager->fingers[i];
+        }
+    }
+    switch (event->type) {
+        case SDL_FINGERDOWN: {
+            /* There is only one mouse, so only one finger can be it */
+            int limit = touch ? STREAM_MANAGER_MAX_FINGERS : 1;
+            if (!manager->app->settings->enable_input || manager->finger_count >= limit) {
+                return;
+            }
+            if (touch) {
+                if (!IHS_SessionSendTouchDown(session, IHS_InputTimestampNow(), event->fingerId, event->x, event->y)) {
+                    return;
+                }
+            } else {
+                move_mouse_to_finger(manager, event->x, event->y, event->x, event->y);
+                IHS_SessionSendMouseDown(session, IHS_InputTimestampNow(), IHS_MOUSE_BUTTON_LEFT);
+            }
+            manager->fingers[manager->finger_count++] = (stream_finger_t) {event->fingerId, event->x, event->y};
+            break;
+        }
+        case SDL_FINGERMOTION: {
+            if (finger == NULL) {
+                return;
+            }
+            if (touch) {
+                IHS_SessionSendTouchMotion(session, IHS_InputTimestampNow(), event->fingerId, event->x, event->y);
+            } else {
+                move_mouse_to_finger(manager, finger->x, finger->y, event->x, event->y);
+            }
+            finger->x = event->x;
+            finger->y = event->y;
+            break;
+        }
+        case SDL_FINGERUP: {
+            if (finger == NULL) {
+                return;
+            }
+            if (touch) {
+                IHS_SessionSendTouchUp(session, IHS_InputTimestampNow(), event->fingerId, event->x, event->y);
+            } else {
+                IHS_SessionSendMouseUp(session, IHS_InputTimestampNow(), IHS_MOUSE_BUTTON_LEFT);
+            }
+            *finger = manager->fingers[--manager->finger_count];
+            break;
+        }
+    }
+}
+
+void stream_input_cancel_touches(stream_manager_t *manager) {
+    IHS_Session *session = manager->session;
+    bool touch = IHS_SessionIsTouchSupported(session);
+    for (int i = 0; i < manager->finger_count; i++) {
+        const stream_finger_t *finger = &manager->fingers[i];
+        if (touch) {
+            IHS_SessionSendTouchCancel(session, IHS_InputTimestampNow(), finger->id, finger->x, finger->y);
+        } else {
+            IHS_SessionSendMouseUp(session, IHS_InputTimestampNow(), IHS_MOUSE_BUTTON_LEFT);
+        }
+    }
+    manager->finger_count = 0;
+}
