@@ -21,6 +21,7 @@ typedef struct stream_manager_callbacks_t {
 
 stream_manager_t *stream_manager_create(app_t *app);
 
+/** Call stream_manager_end_session first. */
 void stream_manager_destroy(stream_manager_t *manager);
 
 void stream_manager_register_listener(stream_manager_t *manager, const stream_manager_listener_t *listener,
@@ -33,6 +34,12 @@ bool stream_manager_start_session(stream_manager_t *manager, const IHS_SessionIn
 IHS_Session *stream_manager_active_session(const stream_manager_t *manager);
 
 void stream_manager_stop_active(stream_manager_t *manager);
+
+/**
+ * End the session if there is one, even if it's still connecting, and return when it's gone.
+ * Events are handled in the meantime, so everything that handles them must still be there.
+ */
+void stream_manager_end_session(stream_manager_t *manager);
 
 /**
  * Check if an event should only be dispatched to stream manager. This method call should not change any state

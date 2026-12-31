@@ -26,6 +26,8 @@ app_t *app_create(app_settings_t *settings, void *disp) {
 }
 
 void app_destroy(app_t *app) {
+    /* Before anything else, as the UI hears about it */
+    stream_manager_end_session(app->stream_manager);
     app_ui_destroy(app->ui);
     stream_manager_destroy(app->stream_manager);
     host_manager_destroy(app->host_manager);

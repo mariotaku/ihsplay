@@ -2,7 +2,6 @@
 
 #include "stream_input.h"
 #include "stream_manager_internal.h"
-#include "backend/input_manager.h"
 
 bool stream_input_handle_key_event(stream_manager_t *manager, const SDL_KeyboardEvent *event) {
 #ifdef __WEBOS__
@@ -43,9 +42,6 @@ bool stream_input_handle_mouse_event(stream_manager_t *manager, const SDL_Event 
     }
     switch (event->type) {
         case SDL_MOUSEMOTION: {
-            if (input_manager_get_and_reset_mouse_movement(manager->app->input_manager)) {
-                break;
-            }
             uint32_t timestamp = IHS_InputTimestampNow();
             if (manager->app->settings->relmouse) {
                 IHS_SessionSendMouseMotionRelative(manager->session, timestamp, event->motion.xrel,

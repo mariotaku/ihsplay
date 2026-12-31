@@ -75,16 +75,6 @@ size_t input_manager_sdl_gamepad_count(const input_manager_t *manager) {
     return array_list_size(&manager->controllers);
 }
 
-void input_manager_ignore_next_mouse_movement(input_manager_t *manager) {
-    manager->ignore_next_mouse_movement = true;
-}
-
-bool input_manager_get_and_reset_mouse_movement(input_manager_t *manager) {
-    bool ignore = manager->ignore_next_mouse_movement;
-    manager->ignore_next_mouse_movement = false;
-    return ignore;
-}
-
 static void insert_controller(input_manager_t *manager, SDL_JoystickID id, SDL_GameController *controller) {
     int insert_after;
     for (insert_after = (int) (array_list_size(&manager->controllers) - 1); insert_after >= 0; insert_after--) {
